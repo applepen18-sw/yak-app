@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="약아이먹니?">
+<meta name="theme-color" content="#f2f2f7">
+<title>약아이먹니?</title>
+
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #f2f2f7;
+  color: #222;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  padding: 20px 16px 110px;
+  padding-top: max(20px, env(safe-area-inset-top));
+}
+main {
+  max-width: 650px;
+  margin: auto;
+}
+h1 { font-size: 28px; }
+h2 { font-size: 19px; }
+h3 { font-size: 16px; color: #666; }
+.card {
+  background: white;
+  border-radius: 18px;
+  padding: 18px;
+  margin-bottom: 15px;
+}
+.row {
+  padding: 15px 0;
+  border-bottom: 1px solid #eee;
+}
+.row:last-child { border: 0; }
+button, input, select {
+  font: inherit;
+  border-radius: 12px;
+  padding: 12px;
+}
+button {
+  border: 0;
+  background: #e8f5e9;
+  color: #208b45;
+  cursor: pointer;
+  margin: 4px 2px;
+}
+input, select {
+  width: 100%;
+  border: 1px solid #ddd;
+  background: white;
+  margin: 6px 0;
+}
+.primary {
+  background: #28a745;
+  color: white;
+  width: 100%;
+}
+.danger {
+  color: #d93025;
+  background: #fff0f0;
+}
+.done { color: #28a745; }
+.muted {
+  color: #888;
+  font-size: 13px;
+}
+.progress {
+  height: 12px;
+  background: #eee;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.bar {
+  background: #28a745;
+  height: 100%;
+}
+nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  background: rgba(255,255,255,.97);
+  display: flex;
+  justify-content: space-around;
+  padding: 8px 4px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid #ddd;
+}
+nav button {
+  background: transparent;
+  color: #777;
+  font-size: 12px;
+  flex: 1;
+}
+nav button.active {
+  color: #28a745;
+  font-weight: bold;
+}
+.icon {
+  font-size: 23px;
+  display: block;
+}
+</style>
+</head>
+
+<body>
+<main>
+<h1>💊 약아이먹니?</h1>
+<div id="screen"></div>
+<p class="muted">약아이먹니? WEB V1.0</p>
+</main>
+
+<nav>
+<button onclick="openTab('today')" id="today">
+<span class="icon">☀️</span>오늘
+</button>
+<button onclick="openTab('history')" id="history">
+<span class="icon">📅</span>복약 기록
+</button>
+<button onclick="openTab('manage')" id="manage">
+<span class="icon">💊</span>약 관리
+</button>
+<button onclick="openTab('alarm')" id="alarm">
+<span class="icon">🔔</span>복약 알림
+</button>
+</nav>
+
+<script>
+const KEY = "yakAppWebV1";
+const periods = ["아침", "점심", "저녁", "취침 전"];
+const icons = ["☀️", "🌤️", "🌙", "🛏️"];
+
+let state = { medicines: [], history: {} };
+let tab = "today";
+let editing = null;
+
+try {
+  const saved = localStorage.getItem(KEY);
+  if (saved) state = JSON.parse(saved);
+} catch (e) {
+  alert("저장된 데이터를 읽지 못했습니다.");
+}
+
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    alert("저장 실패. 기기 저장 공간을 확인하세요.");
+    return false;
+  }
+}
+
+function dateKey(d = new Date()) {
+  return d.getFullYear() + "-" +
+    String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0");
+}
+
+let selectedDate = dateKey();
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",
+    '"':"&quot;","'":"&#39;"}[c])
+  );
+}
+
+function timeText(value) {
+  return new Date(value).toLocaleTimeString("ko-KR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  });
+}
+
+function dayData(key) {
+  return state.history[key] || {
+    medicines: key === dateKey() ?
+      state.medicines.map(m => ({...m})) : [],
+    times: {}
+  };
+}
+
+function ensureToday() {
+  const key = dateKey();
+  if (!state.history[key]) {
+    state.history[key] = {
+      medicines: state.medicines.map(m => ({...m})),
+      times: {}
+    };
+  }
+  return state.history[key];
+}
+
+function syncToday() {
+  const day = ensureToday();
+  const completed = day.medicines.filter(m => day.times[m.id]);
+  day.medicines = completed.concat(
+    state.medicines.filter(m => !day.times[m.id])
+      .map(m => ({...m}))
+  );
+}
+
+function openTab(name) {
+  tab = name;
+  editing = null;
+  render();
+}
+
+function render() {
+  document.querySelectorAll("nav button").forEach(b =>
+    b.classList.toggle("active", b.id === tab)
+  );
+  if (tab === "today") renderToday();
+  if (tab === "history") renderHistory();
+  if (tab === "manage") renderManage();
+  if (tab === "alarm") renderAlarm();
+}
+
+function progress(day) {
+  const total = day.medicines.length;
+  const done = day.medicines.filter(m => day.times[m.id]).length;
+  const percent = total ? Math.round(done / total * 100) : 0;
+  return `
+    <div class="card">
+      <h2>복약 진행률 ${percent}%</h2>
+      <div class="progress">
+        <div class="bar" style="width:${percent}%"></div>
+      </div>
+      <p>${done} / ${total} 복용 완료</p>
+      ${total && done === total ?
+        '<strong class="done">🎉 복약 완료!</strong>' : ''}
+    </div>`;
+}
+
+function renderToday() {
+  const key = dateKey();
+  const day = dayData(key);
+  let html = `<h3>${new Date().toLocaleDateString("ko-KR", {
+    dateStyle: "full"
+  })}</h3>` + progress(day);
+
+  if (!day.medicines.length) {
+    html += `<div class="card">
+      등록된 약이 없습니다.
+      <button class="primary" onclick="openTab('manage')">
+      약 등록하기</button></div>`;
+  }
+
+  periods.forEach((p, i) => {
+    const meds = day.medicines.filter(m => m.period === p);
+    if (!meds.length) return;
+    html += `<h3>${icons[i]} ${p} 복용</h3><div class="card">`;
+
+    meds.forEach(m => {
+      const t = day.times[m.id];
+      html += `<div class="row">
+        <strong>${esc(m.name)} ${esc(m.dose)}</strong>
+        <p class="${t ? 'done' : 'muted'}">
+        ${t ? '✓ ' + timeText(t) : '복용 기록 없음'}</p>
+        <button onclick="toggleMedicine('${m.id}','${key}')">
+        ${t ? '복용 취소' : '복용 완료'}</button>
+        ${t ? `<button onclick="editTime('${key}','${m.id}')">
+        시간 수정</button>` : ''}
+      </div>`;
+    });
+
+    if (meds.some(m => !day.times[m.id])) {
+      html += `<button class="primary"
+        onclick="bulk('${p}','${key}')">
+        ${p} 약 일괄 복용 기록</button>`;
+    }
+    html += "</div>";
+  });
+
+  document.getElementById("screen").innerHTML = html;
+}
+
+function toggleMedicine(id, key) {
+  if (key !== dateKey()) {
+    render();
+    return alert("날짜가 변경되었습니다.");
+  }
+  const day = ensureToday();
+  if (day.times[id]) {
+    if (!confirm("복용 기록을 취소할까요?")) return;
+    delete day.times[id];
+    syncToday();
+  } else {
+    day.times[id] = new Date().toISOString();
+  }
+  save();
+  render();
+}
+
+function bulk(period, key) {
+  if (key !== dateKey()) return render();
+  if (!confirm("해당 시간대 약을 실제로 모두 복용했나요?")) return;
+  const day = ensureToday();
+  const now = new Date().toISOString();
+  day.medicines.filter(m => m.period === period)
+    .forEach(m => {
+      if (!day.times[m.id]) day.times[m.id] = now;
+    });
+  save();
+  render();
+}
+
+function editTime(key, id) {
+  const day = state.history[key];
+  if (!day || !day.times[id]) return;
+  const old = new Date(day.times[id]);
+  const initial = String(old.getHours()).padStart(2,"0") +
+    ":" + String(old.getMinutes()).padStart(2,"0");
+  const value = prompt("실제 복용 시간 (24시간제 HH:MM)", initial);
+  if (value === null) return;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+    return alert("예: 08:30 형식으로 입력하세요.");
+  }
+  const changed = new Date(key + "T" + value + ":00");
+  if (changed > new Date()) {
+    return alert("미래 시간은 기록할 수 없습니다.");
+  }
+  day.times[id] = changed.toISOString();
+  save();
+  render();
+}
+
+function renderHistory() {
+  const day = dayData(selectedDate);
+  let html = `<h2>복약 기록</h2>
+    <input type="date" value="${selectedDate}"
+    max="${dateKey()}" onchange="changeDate(this.value)">`;
+  html += progress(day);
+
+  periods.forEach((p,i) => {
+    const meds = day.medicines.filter(m => m.period === p);
+    if (!meds.length) return;
+    html += `<h3>${icons[i]} ${p} 복용</h3><div class="card">`;
+    meds.forEach(m => {
+      const t = day.times[m.id];
+      html += `<div class="row">
+        <strong>${esc(m.name)} ${esc(m.dose)}</strong>
+        <p class="${t ? 'done' : 'muted'}">
+        ${t ? timeText(t) : '복용 기록 없음'}</p>
+        ${t ? `<button onclick="editTime('${selectedDate}','${m.id}')">
+        시간 수정</button>` : ''}
+      </div>`;
+    });
+    html += "</div>";
+  });
+
+  html += `<div class="card">
+    <button class="primary" onclick="exportCSV()">
+    📤 복약 기록 CSV 내보내기</button>
+    <p class="muted">개인 복약 정보가 포함된 파일입니다.</p>
+    </div>`;
+  document.getElementById("screen").innerHTML = html;
+}
+
+function changeDate(value) {
+  if (value && value <= dateKey()) {
+    selectedDate = value;
+    render();
+  }
+}
+
+function renderManage() {
+  const m = state.medicines.find(x => x.id === editing);
+  let html = `<h2>약 관리</h2>
+    <div class="card">
+    <h3>${m ? '약 수정' : '새로운 약 등록'}</h3>
+    <input id="name" placeholder="약 이름"
+      value="${esc(m ? m.name : '')}">
+    <input id="dose" placeholder="용량"
+      value="${esc(m ? m.dose : '')}">
+    <select id="period">`;
+
+  periods.forEach(p => {
+    html += `<option ${m && m.period === p ? 'selected' : ''}>
+    ${p}</option>`;
+  });
+
+  html += `</select>
+    <button class="primary" onclick="addMedicine()">
+    ${m ? '수정 저장' : '약 추가'}</button>
+    ${m ? '<button onclick="openTab(\'manage\')">취소</button>' : ''}
+    </div>`;
+
+  periods.forEach((p,i) => {
+    const meds = state.medicines.filter(m => m.period === p);
+    if (!meds.length) return;
+    html += `<h3>${icons[i]} ${p}</h3><div class="card">`;
+    meds.forEach(m => {
+      html += `<div class="row">
+        <strong>${esc(m.name)} ${esc(m.dose)}</strong><br>
+        <button onclick="editMedicine('${m.id}')">수정</button>
+        <button class="danger"
+        onclick="deleteMedicine('${m.id}')">삭제</button>
+        </div>`;
+    });
+    html += "</div>";
+  });
+
+  html += `<p class="muted">
+    약을 수정하거나 삭제해도 기존 완료 기록은 유지됩니다.
+    </p>`;
+  document.getElementById("screen").innerHTML = html;
+}
+
+function addMedicine() {
+  const name = document.getElementById("name").value.trim();
+  const dose = document.getElementById("dose").value.trim();
+  const period = document.getElementById("period").value;
+  if (!name || !dose) return alert("약 이름과 용량을 입력하세요.");
+
+  ensureToday();
+  if (editing) {
+    const m = state.medicines.find(x => x.id === editing);
+    if (m) Object.assign(m, {name, dose, period});
+  } else {
+    state.medicines.push({
+      id: crypto.randomUUID(), name, dose, period
+    });
+  }
+  editing = null;
+  syncToday();
+  save();
+  render();
+}
+
+function editMedicine(id) {
+  editing = id;
+  renderManage();
+  window.scrollTo(0,0);
+}
+
+function deleteMedicine(id) {
+  if (!confirm("이 약을 목록에서 삭제할까요?")) return;
+  ensureToday();
+  state.medicines = state.medicines.filter(m => m.id !== id);
+  editing = null;
+  syncToday();
+  save();
+  render();
+}
+
+function exportCSV() {
+  const rows = [["날짜","복용 구분","약 이름","용량","복용 시간","상태"]];
+  Object.keys(state.history).sort().forEach(key => {
+    const day = state.history[key];
+    day.medicines.forEach(m => {
+      const t = day.times[m.id];
+      rows.push([
+        key, m.period, m.name, m.dose,
+        t ? timeText(t) : "",
+        t ? "복용 완료" : "기록 없음"
+      ]);
+    });
+  });
+
+  function csvCell(value) {
+    let s = String(value);
+    if (/^[=+\-@\t\r\n]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g,'""') + '"';
+  }
+
+  const csv = "\uFEFF" +
+    rows.map(r => r.map(csvCell).join(",")).join("\r\n");
+  const blob = new Blob([csv], {
+    type: "text/csv;charset=utf-8"
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "복약기록_" + dateKey() + ".csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function renderAlarm() {
+  document.getElementById("screen").innerHTML = `
+    <h2>🔔 복약 알림</h2>
+    <div class="card">
+      <h3>웹 버전 알림 안내</h3>
+      <p>현재 버전은 잠금화면 예약 알림을 지원하지 않습니다.</p>
+      <p>아이폰 기본 미리 알림 앱에서 반복 복약 알림을
+      설정해 주세요.</p>
+      <p class="muted">알림 기능은 별도 개발이 필요합니다.</p>
+    </div>`;
+}
+
+let lastDate = dateKey();
+
+function checkDate() {
+  if (lastDate !== dateKey()) {
+    lastDate = dateKey();
+    if (tab === "today") render();
+  }
+}
+
+setInterval(checkDate, 1000);
+document.addEventListener("visibilitychange", checkDate);
+window.addEventListener("pageshow", checkDate);
+render();
+</script>
+</body>
+</html>
